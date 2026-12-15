@@ -8,8 +8,8 @@ A small plugin marketplace for [Liber](https://liberfree.org), the open HTML boo
 
 ## Install
 
-- **Claude desktop app (Cowork):** Customize › Plugins › Add marketplace, enter `liberfree-org/liber-plugins`, then install **liber**. Or download [liber.plugin](https://liberfree.org/plugin/liber.plugin) and choose Upload plugin.
-- **Claude Code:** `/plugin marketplace add liberfree-org/liber-plugins`, then `/plugin install liber@liber`.
+- **Claude desktop app (Cowork):** Customize › Plugins › Add marketplace, enter `liberfree-org/plugins`, then install **liber**. Or download [liber.plugin](https://liberfree.org/plugin/liber.plugin) and choose Upload plugin.
+- **Claude Code:** `/plugin marketplace add liberfree-org/plugins`, then `/plugin install liber@liber`.
 
 Steps with more detail: [liberfree.org/plugin](https://liberfree.org/plugin/).
 
