@@ -70,6 +70,7 @@ export const RULES = {
   "layers/media":           ["fail", "Files a layer names exist in the package", "Add the file or fix the path."],
   "layers/outside-package": ["info", "Some layer files are served by the host, not packed", "Fine for streaming; offline readers won't have them."],
   "layers/chapters":        ["fail", "Per-chapter layer entries name real chapters", "Use chapter file names from book.json."],
+  "layers/audio-credit":    ["warn", "A recording not from LibriVox has a licence", 'Give a recording not from LibriVox a "licence" (e.g. "CC BY 4.0" or "© 2026 Jane Doe") and, if wanted, a "source" to credit after the reader’s name (e.g. "Bookstream").'],
   // Pictures and rights
   "rights/picture-credit":  ["fail", "Every picture has a credit", 'Add "credit" to the item (artist, edition, year, "Public domain") or "by" to the layer.'],
   "rights/picture-date":    ["warn", "Pictures are from before 1929", "Only pre-1929 illustrations are allowed. Check the date and remove the picture if it is later."],
@@ -482,14 +483,42 @@ async function checkLayer(L, data, ctx) {
   const badIn = scoped.filter((x) => !Array.isArray(x.in) || x.in.some((c) => !chapterFiles.includes(c))).map((x) => x.id || "?");
   if (badIn.length) add("layers/chapters", f, `"in" must list chapter files: ${badIn.slice(0, 3).join(", ")}.`);
   // Per-chapter maps (audio): keys must be chapter files
-  if (data.chapters && typeof data.chapters === "object" && !Array.isArray(data.chapters)) {
-    const bad = Object.keys(data.chapters).filter((k) => /\.html$/.test(k) && !chapterFiles.includes(k));
-    if (bad.length) add("layers/chapters", f, `Unknown chapters: ${bad.slice(0, 3).join(", ")}.`);
-    // Several recordings (an anthology): each chapter's "rec" points into "recordings", which credit a reader.
-    const recs = Array.isArray(data.recordings) ? data.recordings : null;
-    if (recs && recs.some((r) => !r || typeof r.reader !== "string" || !r.reader.trim())) add("layers/chapters", f, "Every entry in recordings needs a reader.");
-    const badRec = Object.entries(data.chapters).filter(([, c]) => c && "rec" in c && !(recs && Number.isInteger(c.rec) && recs[c.rec])).map(([k]) => k);
-    if (badRec.length) add("layers/chapters", f, `"rec" points to no recording: ${badRec.slice(0, 3).join(", ")}.`);
+  const checkChapters = (data, f) => {
+    if (data.chapters && typeof data.chapters === "object" && !Array.isArray(data.chapters)) {
+      const bad = Object.keys(data.chapters).filter((k) => /\.html$/.test(k) && !chapterFiles.includes(k));
+      if (bad.length) add("layers/chapters", f, `Unknown chapters: ${bad.slice(0, 3).join(", ")}.`);
+      // Several recordings (an anthology): each chapter's "rec" points into "recordings", which credit a reader.
+      const recs = Array.isArray(data.recordings) ? data.recordings : null;
+      if (recs && recs.some((r) => !r || typeof r.reader !== "string" || !r.reader.trim())) add("layers/chapters", f, "Every entry in recordings needs a reader.");
+      // A recording names its source ("" for none; left out, it is LibriVox when its page or archive is, else none)
+      // and, when not LibriVox, a licence.
+      if (data.kind === "recording") {
+        for (const r of [data, ...(recs || [])].filter(Boolean)) {
+          if ("source" in r && typeof r.source !== "string") { add("layers/audio-credit", f, '"source" must be text ("" for none).'); continue; }
+          const lv = /librivox/i.test(`${r.page || data.page || ""} ${r.archive || data.archive || ""}`);
+          const source = "source" in r ? r.source : "source" in data ? data.source : lv ? "LibriVox" : "";
+          if (!/^librivox$/i.test(source) && !r.licence && !r.license && !data.licence && !data.license) add("layers/audio-credit", f, `${r.reader || "A recording"} is not from LibriVox, so it needs a "licence" (e.g. "CC BY 4.0" or "© 2026 Jane Doe").`);
+        }
+      }
+      const badRec = Object.entries(data.chapters).filter(([, c]) => c && "rec" in c && !(recs && Number.isInteger(c.rec) && recs[c.rec])).map(([k]) => k);
+      if (badRec.length) add("layers/chapters", f, `"rec" points to no recording: ${badRec.slice(0, 3).join(", ")}.`);
+    }
+  };
+  checkChapters(data, f);
+  // Other readers of the same book: "voices" [{id, label, lang, file}], each file in the shape of this layer
+  if (data.kind === "recording" && "voices" in data) {
+    const voices = Array.isArray(data.voices) ? data.voices : [], ids = new Set();
+    if (!voices.length) add("layers/chapters", f, '"voices" must list the other readers.');
+    for (const v of voices) {
+      if (!v || !["id", "label", "file"].every((k) => typeof v[k] === "string" && v[k].trim())) { add("layers/chapters", f, "Every entry in voices needs an id, a label and a file."); continue; }
+      if (ids.has(v.id)) add("layers/chapters", f, `Two voices have the id "${v.id}".`);
+      ids.add(v.id);
+      if (!pkg.has(v.file)) continue;   // reported with the missing files below
+      let d;
+      try { d = JSON.parse(await readRel(v.file)); } catch { continue; }   // reported by the walk below
+      if (!d || d.kind !== "recording" || typeof d.reader !== "string" || !d.reader.trim() || !d.chapters) add("layers/chapters", v.file, 'A voice needs "kind": "recording", a reader and chapters.');
+      else checkChapters(d, v.file);
+    }
   }
   await walk(data, f, null, null);
   if (badAnchors.length) add("layers/anchors", f, `${badAnchors.length} ${badAnchors.length > 1 ? "items point" : "item points"} at IDs that don't exist, e.g. ${[...new Set(badAnchors)].slice(0, 3).join(", ")}.`);
@@ -537,7 +566,8 @@ export async function checkExtension(ext, bookSrc) {
 
 /** Compare a folder source with its packed .liber: same files, same bytes. */
 export async function compareSources(folder, liber) {
-  const a = new Set(folder.files.filter((f) => f !== "mimetype" && !/(^|\/)\./.test(f)));
+  /* Narration audio (mp3, m4a) and film clips (mp4) stream from the media host and are never packed (tools/liber-pack.mjs). */
+  const a = new Set(folder.files.filter((f) => f !== "mimetype" && !/(^|\/)\./.test(f) && !/\.(mp3|m4a|mp4)$/i.test(f)));
   const b = new Set(liber.files.filter((f) => f !== "mimetype"));
   const onlyFolder = [...a].filter((f) => !b.has(f));
   const onlyZip = [...b].filter((f) => !a.has(f));

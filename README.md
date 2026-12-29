@@ -4,7 +4,7 @@ A small plugin marketplace for [Liber](https://liberfree.org), the open HTML boo
 
 | Plugin | Does |
 |---|---|
-| [liber](plugins/liber) | Makes a Liber book from a DRM-free EPUB (or Word/Markdown) you have the rights to, checks it with libercheck, then saves it or helps you submit it to a bookstore. |
+| [liber](plugins/liber) | Makes a Liber book from a DRM-free EPUB (or Word/Markdown) you have the rights to, checks it with libercheck, and adds notes, a map, a who's who, a glossary, pictures and translations if you want them. Then publishes to Bookstream or saves it anywhere. |
 
 ## Install
 
